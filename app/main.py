@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     from app.seed import seed
 
-    # First boot on Render often races the free Postgres instance.
     seed(reset=False)
     yield
 
@@ -36,19 +35,17 @@ app.mount("/static", static_files, name="static")
 
 @app.middleware("http")
 async def recover_uninitialized_db(request: Request, call_next):
-    """If a request hits a missing schema, create tables once and retry."""
     from app.database import recover_if_uninitialized
 
     try:
         return await call_next(request)
-    except Exception as exc:  # noqa: BLE001 — catch then re-raise if not DB init
+    except Exception as exc:
         if not recover_if_uninitialized(exc):
             raise
         logger.info("Retrying %s after database init", request.url.path)
         try:
             return await call_next(request)
         except Exception:
-            # Schema exists now but the prior response may still need a refresh.
             if request.method.upper() == "GET":
                 return RedirectResponse(url=str(request.url), status_code=303)
             raise
